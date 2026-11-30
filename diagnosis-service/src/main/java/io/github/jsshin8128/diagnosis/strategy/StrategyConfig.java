@@ -12,6 +12,19 @@ import org.springframework.context.annotation.Configuration;
 public class StrategyConfig {
 
 	@Bean
+	public DiagnosisStrategy fullCollaborationStrategy(List<Specialist> specialists,
+			SpecialistRunner specialistRunner, AgentLoop agentLoop) {
+		return new FullCollaborationStrategy("full-collaboration", false, specialists, specialistRunner, agentLoop);
+	}
+
+	@Bean
+	public DiagnosisStrategy parallelFullCollaborationStrategy(List<Specialist> specialists,
+			SpecialistRunner specialistRunner, AgentLoop agentLoop) {
+		return new FullCollaborationStrategy("parallel-full-collaboration", true, specialists, specialistRunner,
+				agentLoop);
+	}
+
+	@Bean
 	public DiagnosisStrategy progressiveCollaborationStrategy(List<Specialist> specialists,
 			SpecialistRunner specialistRunner, AgentLoop agentLoop, UtilityFunction utilityFunction) {
 		specialists.forEach(specialist -> utilityFunction.utility(0, 0, specialist.name()));
