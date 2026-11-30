@@ -4,7 +4,7 @@
 
 ## Abstract
 
-Multi-agent systems for database fault diagnosis may invoke all specialist agents for every diagnostic request, resulting in increased token consumption and latency. This study proposes a progressive collaboration architecture that invokes specialist agents one at a time, selects the next agent using a utility function, and terminates the diagnostic process when sufficient confidence is reached. We implemented a diagnostic service comprising five read-only diagnostic tools and five specialist agents. Four architectures were evaluated across three reproduced fault scenarios and one normal condition, with 40 trials per architecture. All four architectures correctly diagnosed every trial. Compared with full collaboration, progressive collaboration reduced input token consumption by 57% and diagnostic latency by 43%. It also consumed 39% fewer input tokens than fixed-order collaboration. However, the single-agent architecture remained the most cost-efficient approach for the single-cause faults evaluated in this study.
+Multi-agent systems for database fault diagnosis may invoke all specialist agents for every diagnostic request, resulting in increased token consumption and latency. This study proposes a progressive collaboration architecture that invokes specialist agents one at a time, selects the next agent using a utility function, and terminates the diagnostic process when sufficient confidence is reached. We implemented a diagnostic service comprising five read-only diagnostic tools and five specialist agents. Four architectures were evaluated across three reproduced fault scenarios and one normal condition, with 40 trials per architecture. All four architectures correctly diagnosed every trial. Compared with full collaboration, which invokes all specialist agents in parallel, progressive collaboration reduced input token consumption by 47%, but incurred approximately 1.4 times the diagnostic latency. Compared with fixed-order collaboration, progressive collaboration reduced input token consumption by 39%. However, the single-agent architecture remained the most cost-efficient approach for the single-cause faults evaluated in this study.
 
 ## Ⅰ. 서론
 
@@ -41,8 +41,8 @@ $$
 각 항의 의미는 다음과 같습니다.
 
 - $\Delta Q(a_i)$: 전문 에이전트를 추가로 호출했을 때 기대되는 진단 정확도의 향상 정도입니다. 1에서 현재 확신도를 뺀 값에 주 에이전트가 평가한 해당 전문 에이전트의 기대 이득을 곱하여 계산합니다.
-- $C(a_i)$: 전문 에이전트 호출에 따른 예상 토큰 사용량입니다. 전면 협력 구조에서 측정한 해당 전문 에이전트의 평균 토큰 사용량을 전체 다섯 전문 에이전트의 평균 토큰 사용량 합으로 나누어 정규화합니다.
-- $L(a_i)$: 전문 에이전트 호출에 따른 예상 추가 지연시간입니다. 전면 협력 구조에서 측정한 해당 전문 에이전트의 평균 소요 시간을 전체 다섯 전문 에이전트의 평균 소요 시간 합으로 나누어 정규화합니다.
+- $C(a_i)$: 전문 에이전트 호출에 따른 예상 토큰 사용량입니다. 사전 실행에서 측정한 해당 전문 에이전트의 평균 토큰 사용량을 다섯 전문 에이전트의 평균 토큰 사용량 합계로 나누어 정규화합니다.
+- $L(a_i)$: 전문 에이전트 호출에 따른 예상 추가 지연시간입니다. 사전 실행에서 측정한 해당 전문 에이전트의 평균 소요 시간을 다섯 전문 에이전트의 평균 소요 시간 합계로 나누어 정규화합니다.
 
 $\alpha$와 $\beta$는 각각 토큰 사용량과 추가 지연시간이 효용에 미치는 영향을 조절하는 가중치입니다.
 
@@ -51,11 +51,13 @@ $\alpha$와 $\beta$는 각각 토큰 사용량과 추가 지연시간이 효용�
 | 구조      | 동작 방식                                                        |
 | ------- | ------------------------------------------------------------ |
 | 단일 에이전트 | 하나의 에이전트가 모든 진단 도구를 사용하여 전체 진단 과정을 수행합니다.                    |
-| 전면 협력   | 모든 진단 요청에서 다섯 전문 에이전트를 정해진 순서대로 호출한 뒤, 주 에이전트가 분석 결과를 종합합니다. |
+| 전면 협력 | 모든 진단 요청에서 다섯 전문 에이전트를 병렬로 호출한 뒤, 주 에이전트가 각 에이전트의 분석 결과를 종합합니다. |
 | 점진적 협력  | 효용 함수를 통해 다음에 호출할 전문 에이전트를 선택하고, 확신도가 종료 기준에 도달하면 진단을 종료합니다. |
 | 정해진 순서  | 점진적 협력 구조와 동일한 종료 규칙을 적용하되, 전문 에이전트를 미리 정해진 순서대로 호출합니다.      |
 
 정해진 순서 구조는 효용 함수를 활용한 전문 에이전트 선택이 진단 결과와 비용에 미치는 영향을 별도로 확인하기 위한 대조 구조입니다. 점진적 협력 구조와 전문 에이전트 선택 규칙만 다르며, 나머지 구현은 동일합니다.
+
+점진적 협력 구조와 정해진 순서 구조는 앞서 호출한 전문 에이전트의 분석 결과를 바탕으로 다음 전문 에이전트의 호출 여부를 결정합니다. 따라서 전면 협력 구조와 달리 전문 에이전트를 순차적으로 호출해야 합니다.
 
 ### 2. 진단 서비스 설계
 
@@ -110,7 +112,7 @@ LLM 요청과 진단 도구 호출을 반복하는 실행 로직은 네 가지 �
 
 실험 모델은 Claude Opus 5.5를 사용했으며, `effort`는 기본값인 `medium`으로 설정했습니다. 시스템 프롬프트에는 p99 응답시간이 500ms를 초과하면 응답 지연으로 판단하도록 기준을 명시했습니다. 단일 에이전트 구조에서는 에이전트가 직접 진단 도구를 선택할 수 있도록 별도의 호출 순서를 지정하지 않았습니다.
 
-효용 함수의 가중치 $\alpha$와 $\beta$는 각각 0.1로 설정했으며, 진단 종료를 위한 확신도 기준은 0.8로 설정했습니다. 전문 에이전트별 예상 토큰 사용량과 예상 지연시간은 전면 협력 구조를 사전에 4회 실행하여 측정한 평균값을 사용했습니다.
+효용 함수의 가중치 $\alpha$와 $\beta$는 각각 0.1로 설정했으며, 진단 종료를 위한 확신도 기준은 0.8로 설정했습니다. 전문 에이전트별 예상 토큰 사용량과 예상 지연시간은 다섯 전문 에이전트를 모두 순차적으로 호출하는 사전 실행을 4회 진행한 뒤, 각 에이전트에서 측정한 값의 평균으로 산정했습니다.
 
 실험에 사용하는 설정값은 사전 실행 결과를 확인한 뒤 확정했으며, 본 실험에서는 변경하지 않았습니다.
 
@@ -128,7 +130,7 @@ LLM 요청과 진단 도구 호출을 반복하는 실행 로직은 네 가지 �
 
 각 구조에 대해 조건별로 10회씩 총 40회를 측정했으며, 네 가지 구조에서 총 160회의 실험을 진행했습니다.
 
-단일 에이전트, 점진적 협력, 전면 협력 구조는 동일한 회차 내에서 번갈아 실행했습니다. 정해진 순서 구조는 같은 날 동일한 측정 절차에 따라 별도로 실험했습니다.
+네 가지 구조 모두 동일한 측정 절차에 따라 실험을 진행했습니다.
 
 ### 3. 실험 결과
 
@@ -139,7 +141,7 @@ LLM 요청과 진단 도구 호출을 반복하는 실행 로직은 네 가지 �
 | 단일 에이전트 | 40    | 6,774    | 676      | 8.7         | 해당 없음           |
 | 점진적 협력  | 40    | 10,801   | 1,611    | 22.4        | 2.1             |
 | 정해진 순서  | 40    | 17,832   | 2,524    | 34.2        | 3.1             |
-| 전면 협력   | 40    | 25,298   | 2,680    | 39.5        | 5.0             |
+| 전면 협력 | 40 | 20,381 | 2,707 | 16.5 | 5.0 |
 
 [그림 2 삽입 위치: 조건별·구조별 평균 입력 토큰 사용량]
 
@@ -147,10 +149,10 @@ LLM 요청과 진단 도구 호출을 반복하는 실행 로직은 네 가지 �
 
 | 조건         | 단일 에이전트 | 점진적 협력 | 정해진 순서 | 전면 협력  |
 | ---------- | ------- | ------ | ------ | ------ |
-| 정상         | 4,690   | 4,014  | 4,015  | 26,434 |
-| 인덱스 미사용    | 7,822   | 11,983 | 19,441 | 22,354 |
-| 비효율 SQL 조건 | 9,055   | 15,341 | 22,392 | 21,490 |
-| 락 대기       | 5,531   | 11,868 | 25,479 | 30,913 |
+| 정상         | 4,690   | 4,014  | 4,015  | 19,400 |
+| 인덱스 미사용    | 7,822   | 11,983 | 19,441 | 19,513 |
+| 비효율 SQL 조건 | 9,055   | 15,341 | 22,392 | 20,500 |
+| 락 대기       | 5,531   | 11,868 | 25,479 | 22,111 |
 
 실험 결과를 통해 확인한 주요 사항은 다음 다섯 가지입니다.
 
@@ -158,15 +160,17 @@ LLM 요청과 진단 도구 호출을 반복하는 실행 로직은 네 가지 �
 
 각 구조는 40회의 실험에서 모두 진단에 성공하여 100%의 진단 정확도를 기록했습니다. 다만 정확 이항 신뢰구간(Exact Binomial Confidence Interval)을 적용하면, 구조별 40회 성공에 대한 95% 신뢰구간의 하한은 약 91.2%입니다. 이번 실험에서는 구조 간 진단 정확도의 차이를 확인하지 못했습니다.
 
-**둘째, 점진적 협력 구조는 전면 협력 구조 대비 입력 토큰 사용량을 57%, 진단 시간을 43% 절감했습니다.**
+**둘째, 점진적 협력 구조는 전면 협력 구조 대비 입력 토큰 사용량을 47% 줄였지만, 진단 시간은 약 1.4배 길었습니다.**
 
-조건별 입력 토큰 절감률은 정상 조건에서 85%로 가장 높았으며, 비효율 SQL 조건에서 29%로 가장 낮았습니다. 이를 통해 진단에 필요한 전문 에이전트만 호출하는 방식이 불필요한 토큰 사용과 진단 시간을 줄이는 데 효과적임을 확인했습니다.
+조건별 입력 토큰 절감률은 정상 조건에서 79%로 가장 높았으며, 비효율 SQL 조건에서 25%로 가장 낮았습니다. 반면 평균 진단 시간은 전면 협력 구조가 16.5초, 점진적 협력 구조가 22.4초였습니다. 이는 전면 협력 구조가 전문 에이전트를 병렬로 호출하는 반면, 점진적 협력 구조는 전문 에이전트를 순차적으로 호출하기 때문입니다.
+
+정상 조건에서만 점진적 협력 구조의 진단 시간이 8.9초로, 전면 협력 구조의 14.9초보다 짧았습니다. 이러한 결과는 점진적 협력 구조에서 입력 토큰 사용량과 진단 시간 사이에 트레이드오프가 있음을 보여줍니다.
 
 **셋째, 효용 함수를 통한 전문 에이전트 선택이 추가적인 비용 절감에 기여했습니다.**
 
-동일한 종료 규칙을 사용하는 정해진 순서 구조와 비교했을 때, 점진적 협력 구조는 입력 토큰 사용량을 39%, 진단 시간을 35% 절감했습니다.
+동일한 종료 규칙을 사용하는 정해진 순서 구조와 비교했을 때, 점진적 협력 구조는 입력 토큰 사용량을 39% 줄였으며, 진단 시간도 35% 단축했습니다.
 
-정해진 순서 구조는 종료 규칙을 적용하는 것만으로 전면 협력 구조 대비 입력 토큰 사용량을 약 30% 절감했습니다. 여기에 효용 함수를 통한 전문 에이전트 선택 규칙을 적용함으로써 추가적인 비용 절감 효과를 얻을 수 있었습니다.
+정해진 순서 구조는 종료 규칙을 적용하는 것만으로도 전면 협력 구조 대비 입력 토큰 사용량을 약 13% 줄였습니다. 여기에 효용 함수에 기반한 전문 에이전트 선택 규칙을 적용하여 추가적인 비용 절감 효과를 확인했습니다.
 
 **넷째, 효용 함수는 장애 조건에 적합한 전문 에이전트를 우선적으로 선택했습니다.**
 
@@ -198,7 +202,7 @@ LLM 요청과 진단 도구 호출을 반복하는 실행 로직은 네 가지 �
 
 하나의 모델과 하나의 효용 함수 가중치 조합을 사용했으며, 각 구조에서 조건별로 10회씩 측정했습니다. 따라서 조건별 측정 결과는 제한된 표본을 기반으로 합니다.
 
-또한 전문 에이전트별 예상 토큰 사용량과 예상 지연시간은 전면 협력 구조의 사전 실행 결과를 기반으로 산정했으므로, 해당 구조에서 전문 에이전트를 호출하는 순서가 예상 비용에 영향을 미쳤을 가능성이 있습니다.
+또한 전문 에이전트별 예상 토큰 사용량과 예상 지연시간은 전문 에이전트를 순차적으로 호출한 사전 실행 결과를 바탕으로 산정했습니다. 따라서 사전 실행에서의 전문 에이전트 호출 순서가 예상 비용 산정에 영향을 미쳤을 가능성이 있습니다.
 
 ## Ⅳ. 결론 및 향후 연구 방향
 
@@ -206,11 +210,11 @@ LLM 요청과 진단 도구 호출을 반복하는 실행 로직은 네 가지 �
 
 연구 질문에 대한 실험 결과는 다음과 같습니다.
 
-점진적 협력 구조는 전면 협력 구조와 동일한 진단 정확도를 유지하면서 입력 토큰 사용량을 57%, 진단 시간을 43% 절감했습니다. 또한 동일한 종료 규칙을 사용하는 정해진 순서 구조와 비교하여 입력 토큰 사용량을 39% 절감함으로써 효용 함수에 기반한 전문 에이전트 선택의 효과를 확인했습니다.
+점진적 협력 구조는 전면 협력 구조와 동일한 진단 정확도를 유지하면서 입력 토큰 사용량을 47% 줄였습니다. 다만 전문 에이전트를 병렬로 호출하는 전면 협력 구조보다 진단 시간은 약 1.4배 길었습니다. 또한 동일한 종료 규칙을 사용하는 정해진 순서 구조 대비 입력 토큰 사용량을 39% 줄여, 효용 함수에 기반한 전문 에이전트 선택의 효과를 확인했습니다.
 
 반면 단일 에이전트 구조보다 높은 진단 정확도를 달성하지는 못했습니다. 이번 실험에서 재현한 단일 원인 장애에서는 단일 에이전트 구조가 가장 적은 비용으로 동일한 진단 정확도를 달성했습니다.
 
-따라서 **이번 실험에서 다룬 단일 원인 장애는 단일 에이전트 구조만으로도 충분히 진단할 수 있으며, 분석 영역을 전문 에이전트로 분리해야 하는 환경에서는 점진적 협력 구조를 통해 멀티에이전트 협력에 따른 비용을 줄일 수 있습니다.**
+따라서 **이번 실험에서 다룬 단일 원인 장애는 단일 에이전트 구조만으로도 충분히 진단할 수 있으며, 진단 영역별로 전문 에이전트를 구성해야 하는 환경에서는 점진적 협력 구조를 통해 진단 시간이 늘어나는 대신 멀티에이전트 협력에 따른 토큰 비용을 줄일 수 있습니다.**
 
 연구는 다음 세 가지 방향으로 확장할 수 있습니다.
 
