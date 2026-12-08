@@ -4,7 +4,13 @@
 
 ## Abstract
 
-Multi-agent systems for database fault diagnosis may invoke all specialist agents for every diagnostic request, resulting in increased token consumption and latency. This study proposes a progressive collaboration architecture that invokes specialist agents one at a time, selects the next agent using a utility function, and terminates the diagnostic process when sufficient confidence is reached. We implemented a diagnostic service comprising five read-only diagnostic tools and five specialist agents. Four architectures were evaluated across three reproduced fault scenarios and one normal condition, with 40 trials per architecture. All four architectures correctly diagnosed every trial. Compared with full collaboration, which invokes all specialist agents in parallel, progressive collaboration reduced input token consumption by 47%, but incurred approximately 1.4 times the diagnostic latency. Compared with fixed-order collaboration, progressive collaboration reduced input token consumption by 39%. However, the single-agent architecture remained the most cost-efficient approach for the single-cause faults evaluated in this study.
+Multi-agent systems for database fault diagnosis may invoke all specialist agents for every diagnostic request, increasing token consumption and diagnostic latency. This study proposes a progressive collaboration architecture that invokes specialist agents sequentially, selects the next agent based on a utility function, and terminates the diagnostic process once a predefined confidence threshold is reached.
+
+We implemented a database diagnostic service comprising read-only diagnostic tools and five specialist agents and evaluated four agent architectures across two experiments. In the first experiment, which included three single-cause fault scenarios and one normal condition, all four architectures correctly diagnosed every trial. Progressive collaboration reduced input token consumption by 47% compared with full collaboration, although its diagnostic latency was approximately 1.4 times as high.
+
+In the second experiment, two fault causes were reproduced simultaneously within a single API endpoint. Progressive collaboration identified both causes in only 5 of 20 trials, with early termination after identifying the first cause accounting for most incomplete diagnoses. In contrast, the single-agent architecture identified both causes in all 20 trials while incurring the lowest diagnostic cost.
+
+These findings indicate that confidence-based early termination reduces token consumption in single-cause fault scenarios but may overlook additional causes in compound fault scenarios. Within the experimental scope of this study, the single-agent architecture achieved the highest diagnostic accuracy and cost efficiency.
 
 ## Ⅰ. 서론
 
@@ -18,7 +24,7 @@ Anthropic[1]은 2026년 10월 여러 기업의 적용 사례를 비교하여, �
 
 **점진적 협력 구조는 단일 에이전트 구조보다 높은 진단 정확도를 달성하면서 전면 협력 구조보다 적은 토큰을 사용할 수 있는가?**
 
-본 보고서에서는 이를 검증하기 위해 장애 진단 서비스를 설계하고 구현했으며, 세 가지 장애 시나리오와 정상 조건에서 네 가지 에이전트 구조를 동일한 실험 절차에 따라 비교한 결과를 제시합니다.
+본 보고서에서는 이를 검증하기 위해 장애 진단 서비스를 설계하고 구현했으며, 네 가지 에이전트 구조를 동일한 실험 절차에 따라 비교한 결과를 제시합니다. 먼저 세 가지 단일 원인 장애 시나리오와 정상 조건에서 구조별 진단 성능을 비교하고, 이어서 두 가지 장애 원인이 동시에 발생하는 복합 장애 조건에서의 진단 성능을 비교합니다.
 
 ## Ⅱ. 본론
 
@@ -184,19 +190,80 @@ LLM 요청과 진단 도구 호출을 반복하는 실행 로직은 네 가지 �
 
 [그림 3 삽입 위치: 조건별 점진적 협력 구조와 정해진 순서 구조의 전문 에이전트 호출 현황]
 
-### 4. 실험의 한계
+### 4. 복합 장애 실험
+
+앞선 실험에서는 장애 원인을 하나씩 재현했습니다. 여러 원인이 동시에 발생하는 상황에서도 동일한 결과를 얻을 수 있는지 확인하기 위해 하나의 API에 두 가지 장애 원인을 동시에 재현하는 실험을 추가로 진행했습니다.
+
+주문 취소 API는 주문 상태를 변경한 뒤 해당 고객의 주문 목록을 조회합니다. 이 API를 대상으로 인덱스 미사용과 락 대기를 동시에 재현했습니다. `customer_id` 인덱스를 제거하여 주문 목록 조회 시 전체 테이블을 탐색하도록 했으며, 별도 세션에서 주문 데이터 1,000행에 대한 락을 반복적으로 획득하고 10초씩 유지하여 주문 상태 변경 과정에서 락 대기가 발생하도록 했습니다. 기대 진단 결과는 `MISSING_INDEX`(`orders.customer_id`)와 `LOCK_WAIT`(`orders`)입니다.
+
+앞선 실험과 달라진 점은 다음 세 가지입니다.
+
+1. **진단 결과의 출력 형식을 장애 원인 목록으로 변경했습니다.** 각 구조의 주 에이전트 시스템 프롬프트에 하나의 API에서 여러 장애 원인이 발생할 수 있으며, 진단 근거를 통해 확인한 원인을 모두 보고하도록 하는 지시를 동일하게 추가했습니다.
+2. **API별 실행 SQL을 조회하는 진단 도구를 추가했습니다.** 주문 취소 API는 다른 API와 동일한 SQL 문장을 사용하므로 기존 진단 도구만으로는 해당 API에서 실행한 SQL 문장을 구분하기 어려웠습니다. 추가한 진단 도구는 쿼리 분석 에이전트와 실행 계획 분석 에이전트가 사용합니다.
+3. **락 유지 시간을 2초에서 10초로 늘렸습니다.** 전체 테이블 탐색이 요청 처리 시간의 대부분을 차지하므로, 락을 2초 동안 유지하는 조건에서는 진단 도구가 정보를 수집하는 시점에 락 대기가 관측되지 않는 경우가 많았습니다.
+
+효용 함수의 가중치, 확신도 기준, 전문 에이전트별 예상 비용은 기존과 동일하게 유지했습니다. 변경된 실험 조건은 에이전트를 호출하지 않고 장애 재현 여부를 확인하는 과정을 거쳐 확정했으며, 본 측정 과정에서는 변경하지 않았습니다.
+
+진단 도구가 추가되면서 요청마다 전달하는 도구 정의와 실행 결과가 늘어났으므로, 이번 실험의 토큰 사용량을 앞선 실험의 측정값과 비교하기는 어렵습니다. 다만 이번 실험에서 네 가지 구조는 동일한 진단 도구 구성을 사용했습니다.
+
+두 원인을 모두 보고하고 재현하지 않은 원인을 보고하지 않은 경우를 완전 정답으로, 두 원인 중 하나만 보고한 경우를 부분 정답으로 판정했습니다. 각 구조를 20회씩 총 80회 측정했습니다.
+
+**표 3. 복합 장애 조건의 구조별 측정 결과(구조당 20회 측정)**
+
+| 구조 | 완전 정답 | 부분 정답 | 평균 입력 토큰 | 평균 출력 토큰 | 평균 진단 시간(초) | 평균 전문 에이전트 호출 수 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 단일 에이전트 | 20 | 0 | 13,707 | 1,090 | 14.4 | 해당 없음 |
+| 점진적 협력 | 5 | 15 | 17,392 | 2,723 | 34.8 | 2.9 |
+| 정해진 순서 | 19 | 1 | 36,888 | 5,292 | 64.9 | 4.8 |
+| 전면 협력 | 15 | 5 | 24,815 | 3,831 | 22.5 | 5.0 |
+
+[그림 4 삽입 위치: 복합 장애 조건에서 구조별 완전 정답 및 부분 정답 횟수와 평균 입력 토큰 사용량 비교]
+
+부분 정답으로 판정한 21회는 모두 락 대기만 보고하고 인덱스 미사용을 누락한 경우였습니다. 두 원인을 모두 누락하거나 재현하지 않은 원인을 보고한 경우는 없었습니다.
+
+복합 장애 실험을 통해 확인한 주요 결과는 다음 세 가지입니다.
+
+**첫째, 단일 에이전트 구조는 복합 장애에서도 가장 높은 진단 정확도와 가장 낮은 진단 비용을 기록했습니다.**
+
+단일 에이전트 구조는 20회 모두 두 원인을 보고했으며, 입력 토큰 사용량과 출력 토큰 사용량, 진단 시간도 네 가지 구조 중 가장 적었습니다. 앞선 실험에서 단일 원인 장애만 다루었기 때문에 단일 에이전트 구조가 유리했을 가능성을 고려했으나, 복합 장애에서도 단일 에이전트 구조가 가장 우수한 결과를 보였습니다.
+
+**둘째, 점진적 협력 구조는 20회 중 15회에서 두 번째 장애 원인을 누락했습니다.**
+
+부분 정답 15회 중 14회는 API 분석 에이전트와 락 분석 에이전트를 호출한 뒤 확신도가 종료 기준인 0.8 이상에 도달하여 진단을 종료한 경우였습니다. 락 대기를 장애 원인으로 확인한 시점에 확신도가 높아지면서 추가 원인의 존재 여부를 확인하지 않고 진단을 종료한 것입니다.
+
+[그림 5 삽입 위치: 복합 장애 조건에서 점진적 협력 구조의 전문 에이전트 호출 내역과 진단 결과]
+
+완전 정답 횟수의 차이는 피셔의 정확 검정(Fisher's Exact Test)에서 단일 에이전트 구조 대비 p < 0.001, 전면 협력 구조 대비 p = 0.004로 통계적으로 유의했습니다. 점진적 협력 구조는 전면 협력 구조보다 입력 토큰 사용량이 30% 적었으나, 진단 정확도 역시 낮아졌습니다.
+
+**셋째, 모든 전문 에이전트를 호출하는 구조에서도 장애 원인이 누락되었습니다.**
+
+전면 협력 구조는 20회 중 5회에서 락 대기만 보고했습니다. 해당 5회는 모두 주 에이전트가 판단 근거와 권장 조치를 빈 문자열로 반환한 경우였으며, 이는 앞선 실험에서는 관측되지 않은 현상입니다.
+
+정해진 순서 구조는 20회 중 19회에서 두 원인을 모두 보고했으나, 입력 토큰 사용량은 단일 에이전트 구조의 약 2.7배, 진단 시간은 약 4.5배였습니다.
+
+변경된 출력 형식에서도 정상 상태를 장애로 오진하지 않는지 확인하기 위해 정상 조건을 구조당 10회씩 측정했습니다.
+
+네 가지 구조 모두 10회씩 진행한 정상 조건 실험에서 `NO_PROBLEM`만 보고했습니다. 출력 형식과 시스템 프롬프트를 변경한 이후에도 정상 상태를 장애로 오진하거나 재현하지 않은 장애 원인을 보고한 경우는 없었습니다.
+
+### 5. 실험의 한계
 
 이번 실험에는 다음 세 가지 한계가 있습니다.
 
-**첫째, 실험에 포함된 장애 시나리오가 단일 원인 장애로 제한되어 있습니다.**
+**첫째, 멀티에이전트 구조의 효과가 나타날 수 있는 실험 조건을 충분히 구성하지 못했습니다.**
 
-네 가지 구조 모두 모든 실험에서 올바른 진단 결과를 반환했으므로, 구조 간 진단 정확도의 차이를 확인하지 못했습니다. 이번 실험에서는 원인이 하나인 장애만 재현했으며, 여러 원인이 동시에 발생하는 복합 장애는 실험에 포함하지 않았습니다. 따라서 복잡한 장애 상황에서도 동일한 결과가 나타나는지는 추가 검증이 필요합니다.
+Anthropic[1]은 단일 에이전트가 처리해야 하는 컨텍스트의 규모가 지나치게 큰 경우, 여러 작업을 병렬로 처리해야 하는 경우, 단일 에이전트가 적절한 도구를 선택하기 어려운 경우에 서브에이전트 구조가 효과적이라고 설명합니다.
+
+이번 실험의 진단 대상은 하나의 서비스와 하나의 데이터베이스이며, 진단 도구는 여섯 개입니다. 하나의 에이전트가 모든 진단 도구의 실행 결과를 동일한 컨텍스트에서 처리할 수 있는 규모이므로, 앞서 제시한 세 가지 조건에 해당하지 않습니다.
+
+또한 복합 장애 실험에서는 인덱스 미사용과 락 대기가 동시에 발생하는 한 가지 원인 조합만 재현했습니다. 따라서 다른 장애 원인 조합이나 더 큰 규모의 서비스에서도 단일 에이전트 구조가 가장 높은 진단 정확도를 보이는지는 추가 검증이 필요합니다.
 
 **둘째, 진단 종료 여부를 판단하는 확신도와 기대 이득은 모델이 자체적으로 평가한 값입니다.**
 
 인덱스 미사용 조건에서는 10회 중 8회가 실행 계획을 확인하지 않고, 쿼리 분석 에이전트가 확인한 조회 행 수를 근거로 진단을 종료했습니다.
 
 해당 회차의 진단 결과는 모두 올바랐지만, 현재의 확신도 기반 종료 규칙은 장애 원인을 뒷받침하는 직접적인 증거의 확보를 보장하지 않습니다.
+
+복합 장애 실험에서는 이러한 한계가 진단 정확도 저하로 이어졌습니다. 현재의 확신도는 확인한 장애 원인이 올바른지를 평가하는 지표이며, 발생한 장애 원인을 모두 식별했는지는 반영하지 못합니다.
 
 **셋째, 실험 모델과 가중치 조합, 표본 수가 제한적입니다.**
 
@@ -210,17 +277,21 @@ LLM 요청과 진단 도구 호출을 반복하는 실행 로직은 네 가지 �
 
 연구 질문에 대한 실험 결과는 다음과 같습니다.
 
-점진적 협력 구조는 전면 협력 구조와 동일한 진단 정확도를 유지하면서 입력 토큰 사용량을 47% 줄였습니다. 다만 전문 에이전트를 병렬로 호출하는 전면 협력 구조보다 진단 시간은 약 1.4배 길었습니다. 또한 동일한 종료 규칙을 사용하는 정해진 순서 구조 대비 입력 토큰 사용량을 39% 줄여, 효용 함수에 기반한 전문 에이전트 선택의 효과를 확인했습니다.
+단일 원인 장애에서 점진적 협력 구조는 전면 협력 구조와 동일한 진단 정확도를 유지하면서 입력 토큰 사용량을 47% 줄였습니다. 다만 진단 시간은 약 1.4배 길었습니다. 또한 동일한 종료 규칙을 적용한 정해진 순서 구조보다 입력 토큰 사용량을 39% 줄여, 효용 함수에 기반한 전문 에이전트 선택 방식의 효과를 확인했습니다.
 
-반면 단일 에이전트 구조보다 높은 진단 정확도를 달성하지는 못했습니다. 이번 실험에서 재현한 단일 원인 장애에서는 단일 에이전트 구조가 가장 적은 비용으로 동일한 진단 정확도를 달성했습니다.
+반면 두 가지 장애 원인이 동시에 발생하는 복합 장애에서는 점진적 협력 구조가 20회 중 5회만 두 원인을 모두 보고했습니다. 대부분의 부분 정답은 장애 원인 하나를 확인한 시점에 확신도가 종료 기준에 도달하여 추가 원인을 탐색하지 않고 진단을 종료한 경우였습니다.
 
-따라서 **이번 실험에서 다룬 단일 원인 장애는 단일 에이전트 구조만으로도 충분히 진단할 수 있으며, 진단 영역별로 전문 에이전트를 구성해야 하는 환경에서는 점진적 협력 구조를 통해 진단 시간이 늘어나는 대신 멀티에이전트 협력에 따른 토큰 비용을 줄일 수 있습니다.**
+단일 에이전트 구조는 두 실험 모두에서 가장 높은 진단 정확도와 가장 낮은 진단 비용을 기록했습니다. 점진적 협력 구조가 단일 에이전트 구조보다 높은 진단 정확도를 보인 실험 조건은 없었습니다.
+
+이러한 결과는 스킬을 활용하는 단일 에이전트 구조가 서브에이전트 구조보다 우수한 성능을 보이는 경우가 많았다는 Anthropic[1]의 설명과도 일치합니다. 이번 실험 환경은 [1]에서 제시한 서브에이전트 구조가 효과적인 조건에 해당하지 않았으며, 전문 에이전트를 분리하여 협력하는 방식은 진단 정확도의 향상 없이 추가적인 비용을 발생시켰습니다.
+
+따라서 **이번 실험 규모에서는 전문 에이전트 간 협력이 진단 정확도를 높이지 못했습니다. 또한 확신도에 기반한 조기 종료는 단일 원인 장애에서 협력 비용을 줄이는 데 효과적이지만, 복합 장애에서는 추가 장애 원인을 누락할 수 있다는 한계가 있었습니다.**
 
 연구는 다음 세 가지 방향으로 확장할 수 있습니다.
 
-1. **복합 장애 재현 및 진단 대상 서비스의 규모 확장:** 두 가지 장애 원인이 동시에 발생하는 복합 장애를 재현하고, 더 많은 API를 제공하는 서비스를 대상으로 실험을 진행합니다. 이를 통해 단일 에이전트 구조의 진단 정확도가 낮아지는 조건과 멀티에이전트 구조가 효과적인 조건을 확인합니다.
+1. **멀티에이전트 구조가 효과적인 조건에서의 검증:** 여러 서비스에 걸쳐 장애가 발생하고 더 많은 진단 도구를 사용하는 환경을 구성하여, 단일 에이전트의 컨텍스트 규모가 커지거나 적절한 도구를 선택하기 어려운 조건을 재현합니다. 다양한 장애 원인 조합의 복합 장애도 함께 재현하여 단일 에이전트 구조의 진단 정확도가 저하되는 조건을 확인합니다.
 2. **모델 및 가중치에 따른 성능 변화 분석:** 상대적으로 규모가 작은 모델과 다양한 효용 함수 가중치 조합을 적용하여 구조별 진단 정확도, 토큰 사용량, 진단 시간의 변화를 측정합니다.
-3. **확신도 기반 종료 규칙 보완:** 모델이 자체적으로 평가한 확신도뿐만 아니라 장애 원인을 뒷받침하는 직접적인 증거의 확보 여부도 종료 조건에 포함합니다. 이를 통해 충분한 근거를 확보하지 않은 상태에서 진단을 조기에 종료하는 문제를 개선합니다.
+3. **확신도 기반 종료 규칙 개선:** 식별한 장애 원인으로 API에서 발생한 지연을 충분히 설명할 수 있는지를 종료 조건에 포함합니다. 이를 통해 장애 원인 하나를 확인한 시점에 진단을 조기에 종료하여 추가 원인을 누락하는 문제를 개선합니다.
 
 ## 참고문헌
 
