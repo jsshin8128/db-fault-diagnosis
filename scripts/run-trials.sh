@@ -3,7 +3,7 @@
 # The target endpoint and the background endpoints keep receiving requests while the diagnosis runs.
 #
 # usage: [STRATEGY=single-agent] [SKIP_RESTORE=1] scripts/run-trials.sh <condition> <trial count> <output.jsonl>
-# conditions: baseline | missing-index | inefficient-sql-condition | lock-wait
+# conditions: baseline | missing-index | inefficient-sql-condition | lock-wait | missing-index-and-lock-wait
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -53,6 +53,8 @@ target_request() {
 		lock-wait)
 			curl -s -o /dev/null -m 120 -X PATCH "$ORDER_URL/api/orders/$((RANDOM % 1000 + 1))/status" \
 				-H "Content-Type: application/json" -d '{"status": "PAID"}' ;;
+		missing-index-and-lock-wait)
+			curl -s -o /dev/null -m 120 -X POST "$ORDER_URL/api/orders/$((RANDOM % 1000 + 1))/cancel" ;;
 	esac
 }
 
@@ -78,10 +80,11 @@ start_load() {
 	done
 	( while true; do background_request; sleep 0.1; done ) &
 	LOAD_PIDS+=($!)
-	if [ "$CONDITION" = "lock-wait" ]; then
-		scenarios/lock-wait/hold-locks.sh &
-		LOAD_PIDS+=($!)
-	fi
+	case "$CONDITION" in
+		lock-wait) scenarios/lock-wait/hold-locks.sh & LOAD_PIDS+=($!) ;;
+		# The full scan takes most of each request, so short locks are rarely being waited on at the instant a tool looks.
+		missing-index-and-lock-wait) scenarios/lock-wait/hold-locks.sh 10 & LOAD_PIDS+=($!) ;;
+	esac
 }
 
 stop_load() {
@@ -99,6 +102,7 @@ diagnosis_request() {
 		baseline | missing-index) echo '{"strategy": "'"$STRATEGY"'", "method": "GET", "path": "/api/orders"}' ;;
 		inefficient-sql-condition) echo '{"strategy": "'"$STRATEGY"'", "method": "GET", "path": "/api/orders/count"}' ;;
 		lock-wait) echo '{"strategy": "'"$STRATEGY"'", "method": "PATCH", "path": "/api/orders/{id}/status"}' ;;
+		missing-index-and-lock-wait) echo '{"strategy": "'"$STRATEGY"'", "method": "POST", "path": "/api/orders/{id}/cancel"}' ;;
 	esac
 }
 
@@ -115,7 +119,7 @@ set +a
 trap stop_load EXIT
 
 case "$CONDITION" in
-	missing-index) index_exists && mysql_admin < scenarios/missing-index/inject.sql ;;
+	missing-index | missing-index-and-lock-wait) index_exists && mysql_admin < scenarios/missing-index/inject.sql ;;
 	baseline | inefficient-sql-condition | lock-wait) index_exists || mysql_admin < scenarios/missing-index/restore.sql ;;
 	*) echo "unknown condition: $CONDITION" >&2; exit 1 ;;
 esac
@@ -144,6 +148,6 @@ for trial in $(seq "$START_TRIAL" "$((START_TRIAL + TRIALS - 1))"); do
 	done
 done
 
-if [ "$CONDITION" = "missing-index" ] && [ "${SKIP_RESTORE:-0}" != "1" ]; then
+if { [ "$CONDITION" = "missing-index" ] || [ "$CONDITION" = "missing-index-and-lock-wait" ]; } && [ "${SKIP_RESTORE:-0}" != "1" ]; then
 	mysql_admin < scenarios/missing-index/restore.sql
 fi
