@@ -4,6 +4,7 @@ import java.util.List;
 
 import io.github.jsshin8128.diagnosis.tool.ApiLatencyTool;
 import io.github.jsshin8128.diagnosis.tool.ConnectionPoolTool;
+import io.github.jsshin8128.diagnosis.tool.EndpointStatementTool;
 import io.github.jsshin8128.diagnosis.tool.LockWaitTool;
 import io.github.jsshin8128.diagnosis.tool.QueryPlanTool;
 import io.github.jsshin8128.diagnosis.tool.SlowQueryTool;
@@ -47,19 +48,19 @@ public class SpecialistConfig {
 
 	@Bean
 	@Order(3)
-	public Specialist queryAnalysis(SlowQueryTool slowQueryTool) {
+	public Specialist queryAnalysis(EndpointStatementTool endpointStatementTool, SlowQueryTool slowQueryTool) {
 		return new Specialist(
 				"query_analysis",
 				"Finds the SQL statements the service executed and tells which are slow, inefficient, or called too often.",
 				"Your area is the SQL statements the service executes. Find the statements behind the reported endpoint "
 						+ "and judge whether they are slow, examine far more rows than they return, or run too many times per request."
 						+ COMMON_RULES,
-				List.of(slowQueryTool));
+				List.of(endpointStatementTool, slowQueryTool));
 	}
 
 	@Bean
 	@Order(4)
-	public Specialist planAnalysis(SlowQueryTool slowQueryTool, QueryPlanTool queryPlanTool) {
+	public Specialist planAnalysis(EndpointStatementTool endpointStatementTool, SlowQueryTool slowQueryTool, QueryPlanTool queryPlanTool) {
 		return new Specialist(
 				"plan_analysis",
 				"Reads the execution plan of a statement and tells how tables are accessed and whether indexes are used.",
@@ -67,7 +68,7 @@ public class SpecialistConfig {
 						+ "Determine how each table is accessed and whether an index is used. "
 						+ "If a previous finding names a statement digest, use it instead of listing the statements again."
 						+ COMMON_RULES,
-				List.of(slowQueryTool, queryPlanTool));
+				List.of(endpointStatementTool, slowQueryTool, queryPlanTool));
 	}
 
 	@Bean
