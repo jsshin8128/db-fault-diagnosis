@@ -23,6 +23,7 @@ public class ProgressiveCollaborationStrategy implements DiagnosisStrategy {
 			An endpoint is considered slow when its p99 latency exceeds 500 ms.
 			Give your current best diagnosis from the findings so far. If they show that the endpoint is not slow, report NO_PROBLEM.
 			If they are not enough to determine a cause, report UNDETERMINED.
+			An endpoint can have more than one cause at the same time. Report every cause the evidence supports, and only those.
 			Report targetTable and targetColumn only when the cause is located in a specific table or column.
 			confidence is how sure you are, from 0 to 1, that this diagnosis is correct and needs no further analyst.
 			expectedGains gives, for each analyst, how likely from 0 to 1 it is that consulting them would change or complete the diagnosis.

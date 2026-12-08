@@ -26,6 +26,7 @@ public class FullCollaborationStrategy implements DiagnosisStrategy {
 			An endpoint is considered slow when its p99 latency exceeds 500 ms.
 			If the findings show that the endpoint is not slow, report NO_PROBLEM.
 			If the findings are not enough to determine a cause, report UNDETERMINED.
+			An endpoint can have more than one cause at the same time. Report every cause the evidence supports, and only those.
 			Report targetTable and targetColumn only when the cause is located in a specific table or column.""";
 
 	private final String name;
